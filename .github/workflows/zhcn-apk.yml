@@ -1,0 +1,126 @@
+name: Build Simplified Chinese APK
+on:
+  push:
+    branches: [zh-cn-apk]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: zhcn-apk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    if: github.repository == 'wujiaqi524/mobile-codex'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.4'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: python3 -m pip install -r tools/requirements-devtools.txt
+      - run: npm test
+      - run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Verify real Chinese browser layouts and composition handling
+        run: |
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y fonts-noto-cjk
+          node tools/verify_chinese_browser.cjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: chinese-check-diagnostics
+          path: artifacts/zh-CN/
+          retention-days: 3
+  apk:
+    if: github.repository == 'wujiaqi524/mobile-codex'
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - run: python3 -m pip install -r tools/requirements-devtools.txt
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: runtime
+        with:
+          path: |
+            app/src/main/jniLibs/
+            app/src/main/assets/runtime/
+            app/src/main/assets/devtools/
+          key: zhcn-runtime-v1-${{ runner.os }}-${{ hashFiles('tools/runtime-lock.json', 'tools/devtools-lock.json', 'tools/requirements-devtools.txt', 'tools/prepare_runtime.py', 'tools/prepare_devtools.py', 'tools/build_native.py', 'tools/native/**') }}
+      - name: Prepare complete pinned runtimes and native tools
+        if: steps.runtime.outputs.cache-hit != 'true'
+        run: |
+          sdkmanager 'ndk;28.2.13676358'
+          python3 tools/prepare_runtime.py
+          python3 tools/build_native.py --ndk "$ANDROID_HOME/ndk/28.2.13676358"
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' \
+            -o "$RUNNER_TEMP/devtools-base.apk" \
+            https://github.com/nokryong/mobile-codex/releases/download/v0.3.9/mobile-codex-0.3.9-arm64.apk
+          python3 tools/restore_release_devtools.py "$RUNNER_TEMP/devtools-base.apk"
+      - run: python3 tools/prepare_devtools.py --verify
+      - name: Verify real bundled runtime contract
+        run: PYTHONPATH=tests python3 -m unittest test_devtools.DevtoolsPackagingTests.test_real_prepared_runtime_contract
+      - name: Build and check independently signed APK
+        env:
+          SIGNING_STORE_BASE64: ${{ secrets.MOBILE_CODEX_ZHCN_KEYSTORE }}
+          MOBILE_CODEX_KEYSTORE: ${{ runner.temp }}/mobile-codex-zhcn.p12
+          MOBILE_CODEX_KEY_ALIAS: mobile-codex-zhcn
+          MOBILE_CODEX_STORE_PASSWORD: ${{ secrets.MOBILE_CODEX_ZHCN_STORE_PASSWORD }}
+          MOBILE_CODEX_KEY_PASSWORD: ${{ secrets.MOBILE_CODEX_ZHCN_KEY_PASSWORD }}
+        run: |
+          test -n "$SIGNING_STORE_BASE64"
+          printf '%s' "$SIGNING_STORE_BASE64" | base64 --decode > "$MOBILE_CODEX_KEYSTORE"
+          chmod 600 "$MOBILE_CODEX_KEYSTORE"
+          trap 'rm -f "$MOBILE_CODEX_KEYSTORE"' EXIT
+          ./gradlew --no-daemon assembleRelease testReleaseUnitTest lintRelease
+      - name: Verify APK identity and certificate; prepare download
+        env:
+          EXPECTED_CERTIFICATE_SHA256: 51fbe8130aac05a1e06d28d05212f8ff5b2df76c3b3582dfe16afd90559e272d
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          mkdir -p artifacts/zh-CN
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee artifacts/zh-CN/signature.txt
+          ACTUAL=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' artifacts/zh-CN/signature.txt)
+          test "$ACTUAL" = "$EXPECTED_CERTIFICATE_SHA256"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > artifacts/zh-CN/package.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          text=Path('artifacts/zh-CN/package.txt').read_text()
+          assert "name='dev.mobilecodex.app.zhcn'" in text.splitlines()[0]
+          assert "versionName='0.5.2+zhCN.1'" in text.splitlines()[0]
+          assert "native-code: 'arm64-v8a'" in text
+          PY
+          cp "$APK" artifacts/zh-CN/Mobile-Codex-0.5.2-简体中文版-arm64.apk
+          cd artifacts/zh-CN
+          sha256sum *.apk > SHA256SUMS.txt
+          cp ../../LICENSE ../../THIRD_PARTY_NOTICES.md .
+          printf '%s\n' \
+            'Application source: https://github.com/wujiaqi524/mobile-codex/tree/zh-cn-apk' \
+            'Pinned developer tool corresponding sources: https://github.com/nokryong/mobile-codex/releases/download/v0.3.9/devtools-corresponding-source.zip' \
+            'Pinned Codex corresponding sources: https://github.com/nokryong/mobile-codex/releases/download/runtime-0.162.1-live-v3/codex-live-source.tar.gz' > SOURCES.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Mobile-Codex-zhCN-signed-APK
+          path: artifacts/zh-CN/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: android-chinese-diagnostics
+          path: app/build/reports/
+          retention-days: 3

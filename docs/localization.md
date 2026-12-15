@@ -1,0 +1,11 @@
+# Localization
+
+Settings → General → Language supports **System**, **English**, **한국어**, and **简体中文**. Korean device locales use Korean; all Chinese (`zh`) device locales use Simplified Chinese; other device locales fall back to English. Changing the app language does not restart Codex, clear drafts, translate messages, change file contents, or change custom instructions. Recognition in the main chat requests the selected language (or the actual device locale for System); installed speech services determine availability.
+
+UI strings are explicitly translated with `t(source)` in JavaScript and `Texts.t(source)` in Java. Korean source labels are the catalog keys. The English catalog is `app/src/main/assets/translations-en.json`; its web copy is `web/translations.js`. Keep both copies identical. The complete Simplified Chinese catalog is `app/src/main/assets/translations-zh-CN.json`, mirrored by `web/translations-zh-CN.js`; keep its keys and named placeholders aligned with English. Both catalogs are loaded before `web/locale.js`, and the Chinese web asset is explicitly allowed by MainActivity’s packaged-asset route. Static text/attributes in the packaged HTML are captured before rendering. There is no general text replacement over user/model messages, filenames, terminal output, or editors.
+
+Use named placeholders for messages with dynamic values. Do not translate protocol identifiers, model responses, or data received from tools. Tests cover catalog parity, missing keys, switching languages with existing drafts, and preserving user content. Native accessibility descriptions use Android resource locale selection.
+
+Simplified Chinese is selectable in this independently packaged edition. Android accessibility resources use `values-zh`; native UI, notifications and usage widgets follow AppLanguage. Live has a separate Simplified Chinese selection for recognition and spoken replies. Japanese is not selectable yet. Future languages require a complete reviewed catalog, both locale selectors/resolvers, Android resources, and tests for long labels and input composition on a real device. See [Chinese build and verification notes](../README.zh-CN.md) for the exact checks run and the pending browser/device checks.
+
+README.md is the English entry point; README.ko.md is Korean. Keep installation, signing, and feature descriptions aligned.
