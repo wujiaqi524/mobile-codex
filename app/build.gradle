@@ -49,7 +49,13 @@ android {
             if (suppliedSigningStore) signingConfig signingConfigs.provided
         }
     }
-    testOptions { unitTests { returnDefaultValues = true; includeAndroidResources = true } }
+    testOptions {
+        unitTests {
+            returnDefaultValues = true
+            includeAndroidResources = true
+            all { systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        }
+    }
     lint { abortOnError true }
 }
 

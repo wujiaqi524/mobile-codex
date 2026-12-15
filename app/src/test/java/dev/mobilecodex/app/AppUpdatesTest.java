@@ -92,14 +92,17 @@ public class AppUpdatesTest {
         assertThrows(IOException.class,()->updates.prepareInstall("00".repeat(32),(file,error)->fail("must not install")));
         assertFalse(updates.snapshot().getBoolean("busy"));
     }
-    @Test public void automaticLookupIsThrottledAndDoesNotDownloadWithoutWifi()throws Exception{
+    @Test public void independentEditionSkipsAutomaticLookupButAllowsManualChecks()throws Exception{
         org.robolectric.Shadows.shadowOf(context.getSystemService(android.net.ConnectivityManager.class)).setActiveNetworkInfo(null);
         updates.shutdown();assertTrue(apk.delete());
         java.util.concurrent.atomic.AtomicInteger lookups=new java.util.concurrent.atomic.AtomicInteger();
         CompletableFuture<JSONObject> checked=new CompletableFuture<>();
         JSONObject item=release();
         updates=new AppUpdates(context,state->{if(!state.optBoolean("busy"))checked.complete(state);},repo->{lookups.incrementAndGet();return array(item);});
+        assertFalse(BuildConfig.OFFICIAL_UPDATES);
         updates.checkAutomatically();
+        assertEquals(0,lookups.get());assertFalse(updates.snapshot().getBoolean("busy"));
+        updates.check();
         assertEquals("available",checked.get(5,TimeUnit.SECONDS).getString("status"));
         updates.checkAutomatically();
         assertEquals(1,lookups.get());assertFalse(updates.snapshot().getBoolean("ready"));assertFalse(apk.isFile());

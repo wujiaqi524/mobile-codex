@@ -72,6 +72,15 @@ jobs:
       - run: python3 tools/prepare_devtools.py --verify
       - name: Verify real bundled runtime contract
         run: PYTHONPATH=tests python3 -m unittest test_devtools.DevtoolsPackagingTests.test_real_prepared_runtime_contract
+      - name: Cache verified runtime before Android compilation
+        if: steps.runtime.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            app/src/main/jniLibs/
+            app/src/main/assets/runtime/
+            app/src/main/assets/devtools/
+          key: zhcn-runtime-v1-${{ runner.os }}-${{ hashFiles('tools/runtime-lock.json', 'tools/devtools-lock.json', 'tools/requirements-devtools.txt', 'tools/prepare_runtime.py', 'tools/prepare_devtools.py', 'tools/build_native.py', 'tools/native/**') }}
       - name: Build and check independently signed APK
         env:
           SIGNING_STORE_BASE64: ${{ secrets.MOBILE_CODEX_ZHCN_KEYSTORE }}
@@ -84,7 +93,7 @@ jobs:
           printf '%s' "$SIGNING_STORE_BASE64" | base64 --decode > "$MOBILE_CODEX_KEYSTORE"
           chmod 600 "$MOBILE_CODEX_KEYSTORE"
           trap 'rm -f "$MOBILE_CODEX_KEYSTORE"' EXIT
-          ./gradlew --no-daemon assembleRelease testReleaseUnitTest lintRelease
+          ./gradlew --no-daemon --max-workers=2 assembleRelease testReleaseUnitTest lintRelease
       - name: Verify APK identity and certificate; prepare download
         env:
           EXPECTED_CERTIFICATE_SHA256: 51fbe8130aac05a1e06d28d05212f8ff5b2df76c3b3582dfe16afd90559e272d
